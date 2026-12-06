@@ -71,10 +71,12 @@ class AuthController(Controller):
         return Redirect(authorization_url, status_code=HTTP_302_FOUND)
 
     @get(operation_id="logout", path="/logout")
-    async def logout(self, request: Request[User, Any, Any]) -> Redirect:
+    async def logout(
+        self, request: Request[User, Any, Any], db_session: "Session"
+    ) -> Redirect:
         """Account Logout"""
         logger.info(
-            f"user {request.user} is logging out; clearing session and revoking token"
+            f"user {request.user} is logging out; clearing session and stored refresh token"
         )
         tapis_server = get_tapis_api_server(
             "DESIGNSAFE" if not settings.TESTING else "TEST"
@@ -82,6 +84,9 @@ class AuthController(Controller):
         referrer = request.headers.get("referer")
         validate_referrer_url(referrer)
         client_url = get_client_url(referrer)
+
+        if not is_anonymous(request.user):
+            UserService.clear_refresh_token(db_session, request.user)
 
         if request.session:
             request.clear_session()
@@ -160,6 +165,8 @@ class AuthController(Controller):
             user = UserService.getOrCreateUser(
                 database_session=db_session, username=username, tenant=tenant
             )
+            # Before storing tokens, so the idle purge can't clear them in between
+            UserService.touch_activity(db_session, user)
             UserService.update_tokens(
                 db_session,
                 user,
@@ -194,6 +201,11 @@ class AuthController(Controller):
 
         # Merge the user into the current session so refresh_access_token can work
         user = db_session.merge(request.user)
+
+        # Expected after logout elsewhere or the idle cleanup; the client logs in again
+        if not user.has_unexpired_refresh_token() and not user.has_valid_token():
+            logger.info(f"No usable stored token for user:{user.username}")
+            raise NotAuthorizedException("Could not refresh authentication token")
 
         tapis = TapisUtils(db_session, user)
 

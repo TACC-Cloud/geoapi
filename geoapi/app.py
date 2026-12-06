@@ -141,6 +141,14 @@ def authentication_issue_exception_handler(
     )
 
 
+def _is_user_activity(connection: ASGIConnection[Any, Any, Any, Any]) -> bool:
+    """Whether this request counts as the user being active (see clear_idle_users_tokens).
+
+    Everything except /webhooks: celery tasks post progress there with the user's stored JWT.
+    """
+    return not connection.scope["path"].startswith("/webhooks")
+
+
 # Handlers for user retrieval in JWT and session authentication
 async def retrieve_jwt_user_handler(
     token: GeoAPIToken,
@@ -181,6 +189,8 @@ async def retrieve_jwt_user_handler(
                 #   user just uses geoapi as a service with token generated somewhere else. So we need
                 #   to get/update just their access token for these cases)
                 UserService.update_access_token(db_session, user, token.token)
+            if _is_user_activity(connection):
+                UserService.touch_activity(db_session, user)
         return user
 
 
@@ -197,9 +207,12 @@ async def retrieve_session_user_handler(
 
         username = session.get("username")
         tenant = session.get("tenant")
-        return UserService.getUser(
+        user = UserService.getUser(
             database_session=db_session, username=username, tenant=tenant
         )
+        if user and _is_user_activity(connection):
+            UserService.touch_activity(db_session, user)
+        return user
 
 
 # Litestar application configuration

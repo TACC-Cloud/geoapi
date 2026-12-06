@@ -19,7 +19,12 @@ from geoapi.settings import settings
 from geoapi.utils.tenants import get_tapis_api_server
 from geoapi.custom import custom_system_user_retrieval
 from geoapi.models import User
-from geoapi.services.users import UserService, ExpiredTokenError, RefreshTokenError
+from geoapi.services.users import (
+    UserService,
+    ExpiredTokenError,
+    RefreshTokenError,
+    RefreshTokenExpired,
+)
 from geoapi.utils import jwt_utils
 from geoapi.utils.assets import get_temp_dir
 
@@ -158,6 +163,10 @@ class ApiUtils(metaclass=EnsureValidTokenMeta):
                     .one()
                 )
                 self.client = get_session(self.user)
+        except RefreshTokenExpired:
+            # Expected after logout or the idle cleanup (already logged by refresh_access_token);
+            # any remaining access token is checked below
+            pass
         except RefreshTokenError:
             logger.error(
                 f"There was a problem refreshing access token of user:{self.user.username}."

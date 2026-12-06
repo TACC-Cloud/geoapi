@@ -1,11 +1,16 @@
 from datetime import datetime, timedelta, timezone
 import requests
+from sqlalchemy import or_, update
 from sqlalchemy.exc import InvalidRequestError
 
 from geoapi.models import Auth, User, Project, ProjectUser
 from geoapi.utils import jwt_utils
 from geoapi.utils.tenants import get_tapis_api_server
 from geoapi.log import logger
+
+# Only update last_active_at when its stored value is over an hour old,
+# so we don't write to the DB on every request.
+ACTIVITY_UPDATE_INTERVAL = timedelta(hours=1)
 
 
 class ExpiredTokenError(Exception):
@@ -149,6 +154,60 @@ class UserService:
         database_session.commit()
 
     @staticmethod
+    def touch_activity(database_session, user: User) -> None:
+        """Record interactive use of GeoAPI by the user"""
+        now = datetime.now(timezone.utc)
+        if (
+            user.last_active_at is None
+            or now - user.last_active_at > ACTIVITY_UPDATE_INTERVAL
+        ):
+            user.last_active_at = now
+            database_session.commit()
+
+    @staticmethod
+    def clear_refresh_token(database_session, user: User) -> None:
+        """Remove the user's stored Tapis refresh token
+
+        The access token is kept so running tasks and folder sync can finish;
+        it expires on its own within hours.
+        """
+        database_session.execute(
+            update(Auth)
+            .where(Auth.user_id == user.id)
+            .values(refresh_token=None, refresh_token_expires_at=None)
+        )
+        database_session.commit()
+
+    @staticmethod
+    def clear_idle_users_tokens(database_session, idle_days: int) -> int:
+        """Remove stored Tapis tokens of users not active in the last `idle_days`
+
+        Users with no recorded activity count as idle.
+        Returns the number of users whose tokens were removed.
+        """
+        cutoff = datetime.now(timezone.utc) - timedelta(days=idle_days)
+        idle_user_ids = (
+            database_session.query(User.id)
+            .filter(or_(User.last_active_at < cutoff, User.last_active_at.is_(None)))
+            .scalar_subquery()
+        )
+        result = database_session.execute(
+            update(Auth)
+            .where(Auth.user_id.in_(idle_user_ids))
+            .where((Auth.access_token.is_not(None)) | (Auth.refresh_token.is_not(None)))
+            # Clear all four together: has_unexpired_refresh_token() fails on a token without an expiry
+            .values(
+                access_token=None,
+                access_token_expires_at=None,
+                refresh_token=None,
+                refresh_token_expires_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        database_session.commit()
+        return result.rowcount
+
+    @staticmethod
     def refresh_access_token(database_session, user: User):
         """
         Refresh user's access token using the refresh token.
@@ -171,16 +230,26 @@ class UserService:
             with database_session.begin_nested():
                 # Acquire lock by selecting the auth row for update
                 # to ensure that only one process is refreshing the tokens at a time
+                # populate_existing: re-read the row instead of a stale cached copy
                 locked_auth = (
                     database_session.query(Auth)
                     .filter(Auth.user_id == user.id)
                     .with_for_update()
+                    .populate_existing()
                     .one()
                 )
                 logger.info(
                     f"Acquired auth for refreshing token for user:{user.username}"
                     f" tenant:{user.tenant_id}"
                 )
+
+                # Tokens may have been cleared (logout or idle) while we waited for the lock
+                if not locked_auth.refresh_token:
+                    logger.info(
+                        f"Unable to refresh token for user:{user.username}"
+                        f" tenant:{user.tenant_id} as stored tokens were cleared"
+                    )
+                    raise RefreshTokenExpired
 
                 # Check if the tokens were updated while we were getting the `locked_auth`
                 if locked_auth.access_token_expires_at:
@@ -263,6 +332,9 @@ class UserService:
             # Re-query the updated user after the transaction is committed
             # (so that the caller has the latest state which includes the updated auth token)
             database_session.refresh(user)
+        except RefreshTokenExpired:
+            database_session.rollback()
+            raise
         except InvalidRequestError as ire:
             logger.exception(
                 f"Transaction error during token refresh for user:{user.username}: {str(ire)}"

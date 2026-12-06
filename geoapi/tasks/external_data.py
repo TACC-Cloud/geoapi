@@ -470,7 +470,7 @@ def refresh_projects_watch_content():
                     importing_user = _get_user_with_valid_token(project)
 
                     if importing_user is None:
-                        logger.error(
+                        logger.warning(
                             f"Unable to watch content of project"
                             f" ({i}/{len(projects_with_watch_content)}): observer:{importing_user} "
                             f"system:{project.system_id} path:{project.system_path} project:{project.id} "
@@ -532,18 +532,10 @@ def refresh_projects_watch_users():
                 # or just put into its own method for clarity?
                 try:
                     # we need a user with a valid Tapis token for importing files or updating users
-                    importing_user = next(
-                        (
-                            user
-                            for user in project.users
-                            if user.has_unexpired_refresh_token()
-                            or user.has_valid_token()
-                        ),
-                        None,
-                    )
+                    importing_user = _get_user_with_valid_token(project)
 
                     if importing_user is None:
-                        logger.error(
+                        logger.warning(
                             f"Unable to watch users of project"
                             f" ({i}/{len(projects_with_watch_users)}): observer:{importing_user} "
                             f"system:{project.system_id} path:{project.system_path} project:{project.id} "
