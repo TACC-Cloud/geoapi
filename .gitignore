@@ -10,6 +10,7 @@ __pycache__/
 # Secret env file
 .env
 *secrets.env
+secret.env
 
 # C extensions
 *.so

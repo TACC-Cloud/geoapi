@@ -2,9 +2,11 @@ services:
   postgres:
     image: taccwma/geoapi-postgis:18-3.7-alpine  # built from ./Dockerfile (make build)
     env_file: ../../secret.env # username/password
+    # Config lives outside PGDATA so the entrypoint never tries to chown it and initdb sees an empty data dir.
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
     volumes:
       - /database:/var/lib/postgresql/
-      - ./postgresql.conf:/var/lib/postgresql/18/docker/postgresql.conf:ro  # Comment out on initial db setup run!
+      - ./postgresql.conf:/etc/postgresql/postgresql.conf:ro
     ports:
       - "5432:5432"
     stdin_open: true

@@ -3,7 +3,11 @@ TAG ?= 18-3.7-alpine
 
 .PHONY: start
 start:
-	docker compose -f docker-compose-database.yml up
+	docker compose -f docker-compose-database.yml up -d
+
+.PHONY: logs
+logs:
+	docker compose -f docker-compose-database.yml logs -f
 
 .PHONY: stop
 stop:
