@@ -1,4 +1,4 @@
-IMAGE ?= taccwma/postgis
+IMAGE ?= taccwma/geoapi-postgis
 TAG ?= 18-3.7-alpine
 
 .PHONY: start
