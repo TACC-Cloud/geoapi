@@ -28,6 +28,7 @@ app.conf.imports = (
     "geoapi.tasks.external_data",
     "geoapi.tasks.file_location_check",
     "geoapi.tasks.published_ds_maps",
+    "geoapi.tasks.auth_cleanup",
 )
 
 # Define the queues
@@ -63,5 +64,9 @@ app.conf.beat_schedule = {
     "generate_published_ds_maps_pmtiles": {
         "task": "geoapi.tasks.published_ds_maps.generate_published_ds_maps_pmtiles",
         "schedule": crontab(hour=3, minute=0),
+    },
+    "clear_idle_users_tokens": {
+        "task": "geoapi.tasks.auth_cleanup.clear_idle_users_tokens",
+        "schedule": crontab(hour=4, minute=0),
     },
 }

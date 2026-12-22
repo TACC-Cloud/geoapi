@@ -13,6 +13,8 @@ class User(Base):
     username = mapped_column(String, unique=True, index=True)
     tenant_id = mapped_column(String, nullable=False)
     created = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Last login or request by the user; background work doesn't count
+    last_active_at = mapped_column(DateTime(timezone=True), index=True, nullable=True)
     auth = relationship("Auth", uselist=False, cascade="all, delete-orphan")
     streetviews = relationship("Streetview", cascade="all, delete-orphan")
     projects = relationship(

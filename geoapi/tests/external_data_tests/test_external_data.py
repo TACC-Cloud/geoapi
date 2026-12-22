@@ -10,6 +10,7 @@ from geoapi.tasks.external_data import (
     import_from_tapis,
     refresh_projects_watch_content,
     refresh_projects_watch_users,
+    _get_user_with_valid_token,
     get_additional_files,
 )
 from geoapi.tasks.point_cloud import import_point_clouds_from_tapis
@@ -18,6 +19,7 @@ from geoapi.utils.external_apis import TapisFileListing, SystemUser
 from geoapi.utils.assets import get_project_asset_dir, get_asset_path
 from geoapi.exceptions import InvalidCoordinateReferenceSystem
 from geoapi.services.point_cloud import PointCloudService
+from geoapi.services.users import UserService
 
 METADATA_ROUTE = re.compile(r"https://.*/api/filemeta/.*/.*")
 
@@ -761,3 +763,33 @@ def test_get_additional_files_rapid_questionnaire_no_assets(
         tapis_utils_with_geojson_file,
     )
     assert files == []
+
+
+def _clear_all_tokens(db_session):
+    # Fixture users have no recorded activity, so the cleanup treats all of them as idle
+    UserService.clear_idle_users_tokens(db_session, idle_days=7)
+    db_session.expire_all()
+
+
+def test_get_user_with_valid_token_none_when_tokens_cleared(
+    projects_fixture2, db_session
+):
+    _clear_all_tokens(db_session)
+    assert _get_user_with_valid_token(projects_fixture2) is None
+
+
+def test_refresh_projects_watch_tasks_skip_project_without_usable_token(
+    watch_content_users_projects_fixture, db_session, caplog
+):
+    _clear_all_tokens(db_session)
+
+    with patch(
+        "geoapi.tasks.external_data.import_files_recursively_from_path"
+    ) as import_files:
+        refresh_projects_watch_content()
+        refresh_projects_watch_users()
+
+    import_files.assert_not_called()
+    assert "Unable to watch content" in caplog.text
+    assert "Unable to watch users" in caplog.text
+    assert "rollback" not in caplog.text
