@@ -264,6 +264,8 @@ class UserService:
                             f"No need to refresh token for user:{user.username}"
                             f" tenant:{user.tenant_id} as it was recently refreshed"
                         )
+                        # release the row lock
+                        database_session.commit()
                         return
 
                 # Check if the tokens were updated while we were getting the `locked_auth`
@@ -281,6 +283,8 @@ class UserService:
                             f"No need to refresh token for user:{user.username}"
                             f" tenant:{user.tenant_id} as it was recently refreshed"
                         )
+                        # release the row lock
+                        database_session.commit()
                         return
 
                 tapis_server = get_tapis_api_server(user.tenant_id)
