@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from geoapi.services.users import UserService
 from geoapi.services.projects import ProjectsService
@@ -109,10 +111,11 @@ def test_remove_user_with_only_one_user_failure(projects_fixture, db_session):
     assert len(projects_fixture.users) == 1
 
 
-def test_remove_last_user_with_jwt_from_watch_users_project_failure(
+def test_remove_last_active_user_from_watch_users_project_failure(
     watch_content_users_projects_fixture, db_session
 ):
     project = watch_content_users_projects_fixture
+    UserService.touch_activity(db_session, project.users[0])
     ProjectsService.addUserToProject(db_session, project.id, "newUser", admin=False)
     assert len(project.users) == 2
     with pytest.raises(ApiException):
@@ -120,3 +123,17 @@ def test_remove_last_user_with_jwt_from_watch_users_project_failure(
             db_session, project.id, project.users[0].username
         )
     assert len(project.users) == 2
+
+
+def test_remove_user_from_watch_project_when_other_user_is_idle(
+    watch_content_users_projects_fixture, user1, user2, db_session
+):
+    project = watch_content_users_projects_fixture
+    ProjectsService.addUserToProject(db_session, project.id, "test2", admin=False)
+    UserService.touch_activity(db_session, user1)
+    user2.last_active_at = datetime.now(timezone.utc) - timedelta(days=8)
+    db_session.commit()
+    UserService.clear_idle_users_tokens(db_session, idle_days=7)
+
+    ProjectsService.removeUserFromProject(db_session, project.id, "test1")
+    assert [user.username for user in project.users] == ["test2"]
