@@ -406,10 +406,12 @@ class ProjectsService:
             raise ApiException("Unable to remove last user of project")
 
         if project.watch_content or project.watch_users:
+            # Anyone who has used GeoAPI can observe again once they log in, even if
+            # their stored tokens were cleared for being idle
             number_of_potential_observers = len(
-                [user for user in project.users if user.jwt]
+                [user for user in project.users if user.last_active_at]
             )
-            if user.jwt and number_of_potential_observers == 1:
+            if user.last_active_at and number_of_potential_observers == 1:
                 raise ApiException(
                     "Unable to remove last user of project who can observe file system or users"
                 )

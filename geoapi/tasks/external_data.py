@@ -29,7 +29,7 @@ from geoapi.services.features import FeaturesService
 from geoapi.services.imports import ImportsService
 from geoapi.services.vectors import SHAPEFILE_FILE_ADDITIONAL_FILES
 from geoapi.db import create_task_session
-from geoapi.services.users import UserService
+from geoapi.services.users import UserService, ExpiredTokenError
 from geoapi.utils.additional_file import AdditionalFile
 from geoapi.utils.geo_location import (
     parse_rapid_geolocation,
@@ -52,6 +52,8 @@ def get_file(client, system_id, path, required):
     error = None
     try:
         result_file = client.getFile(system_id, path)
+    except ExpiredTokenError:
+        raise
     except Exception as e:  # noqa: E722
         error = e
     return system_id, path, required, result_file, error
@@ -399,6 +401,9 @@ def import_files_recursively_from_path(
                     )
                     continue
                 import_state = ImportState.SUCCESS
+            except ExpiredTokenError:
+                # Stop here; otherwise the remaining files get marked as failed and are never retried
+                raise
             except Exception as e:
                 send_progress_update(
                     user,
@@ -440,17 +445,13 @@ def import_files_recursively_from_path(
 def _get_user_with_valid_token(project):
     """Return a user with valid token
 
+    Prefers users with a refresh token, as an access token alone can expire mid-task.
     Returns None if no such user exists.
     """
-    importing_user = next(
-        (
-            user
-            for user in project.users
-            if user.has_unexpired_refresh_token() or user.has_valid_token()
-        ),
-        None,
-    )
-    return importing_user
+    for user in project.users:
+        if user.has_unexpired_refresh_token():
+            return user
+    return next((user for user in project.users if user.has_valid_token()), None)
 
 
 @app.task()
